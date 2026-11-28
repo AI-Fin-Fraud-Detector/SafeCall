@@ -27,6 +27,7 @@ from .const import (
 from .ssci import compute_ssci, extract_trigger_results
 from .notifications import NotificationPayload, notify_user_in_background, send_push
 from .protos import voice_pb2
+from .translation import Translator, to_traditional
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 if not OPENAI_API_KEY:
@@ -37,6 +38,11 @@ OPENAI_VOICE_MODEL = os.getenv("OPENAI_VOICE_MODEL", "alloy")
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small")
 USE_SUPERTONIC_TTS = os.getenv("USE_SUPERTONIC_TTS", "").lower() in ("1", "true", "yes")
 SUPERTONIC_VOICE = os.getenv("SUPERTONIC_VOICE", "M3")
+# zh-TW language mode: Whisper language is "zh" with a Traditional-Chinese hint.
+WHISPER_ZH_PROMPT = os.getenv("WHISPER_ZH_PROMPT", "以下是繁體中文的電話通話內容。")
+REALTIME_WHISPER_MODEL_ZH = os.getenv("REALTIME_WHISPER_MODEL_ZH", "base")
+# Reads TRANSLATOR_PROVIDER / TRANSLATION_MODEL / TRANSLATEGEMMA_* from the environment.
+translator = Translator()
 
 if USE_SUPERTONIC_TTS:
     from supertonic import TTS as _SupertonicTTS
@@ -48,6 +54,7 @@ class MessageContent(BaseModel):
     id: uuid.UUID
     role: str | None = None
     content: str | None = None
+    content_en: str | None = None
     metadata: dict | None = None
 
 
@@ -134,6 +141,8 @@ class _Session:
         self.call_start_datetime: str | None = None  # ISO format datetime when call started
         self.scam_probability: float = 0.0  # Current scam probability from SSCI
         self.scam_notified: bool = False  # notify service already asked this call
+        self.language_mode: str = "en"  # 'en' or 'zh-TW', read from users.language_mode
+        self.translator = translator
         # Ordered list of completed SSCI snapshots: {trigger_index, message_id, ssci}
         self.ssci_snapshots: list[dict] = []
 
@@ -284,18 +293,44 @@ class _Session:
             print(f"[ERROR] Failed to fetch user info: {e}", flush=True)
         return {}
 
-    async def _save_message(self, role: str, content: str, metadata: dict | None = None) -> uuid.UUID | None:
+    async def _get_language_mode(self) -> str:
+        """users.language_mode ('en' or 'zh-TW'); falls back to 'en' if unset or unavailable."""
+        if not self.db_pool:
+            return "en"
+        try:
+            async with self.db_pool.acquire() as conn:
+                mode = await conn.fetchval(
+                    "SELECT language_mode FROM users WHERE uuid = $1",
+                    uuid.UUID(self.user_uuid),
+                )
+            return mode or "en"
+        except Exception as e:
+            print(f"[LANG] Could not read language_mode, using en: {e}", flush=True)
+            return "en"
+
+    async def _save_message(
+        self,
+        role: str,
+        content: str,
+        metadata: dict | None = None,
+        content_zh: str | None = None,
+        source_lang: str | None = None,
+    ) -> uuid.UUID | None:
+        """Store a message. ``content`` is always English (model-facing); ``content_zh`` is the zh-TW twin."""
         if not self.conversation_id or not self.db_pool:
             return None
         msg_id = uuid.uuid4()
         async with self.db_pool.acquire() as conn:
             await conn.execute(
-                "INSERT INTO messages (id, conversation_id, role, content, metadata) VALUES ($1, $2, $3, $4, $5)",
+                "INSERT INTO messages (id, conversation_id, role, content, metadata, content_zh, source_lang)"
+                " VALUES ($1, $2, $3, $4, $5, $6, $7)",
                 msg_id,
                 uuid.UUID(self.conversation_id),
                 role,
                 content,
                 metadata or {},
+                content_zh,
+                source_lang,
             )
             await conn.execute(
                 "UPDATE conversations SET updated_at = NOW() WHERE id = $1",
@@ -417,6 +452,7 @@ class _Session:
 
     async def run(self, request_iterator, context):
         self.loop = asyncio.get_event_loop()
+        self.language_mode = await self._get_language_mode()
         await asyncio.to_thread(self._initialize_stt)
         read_task = asyncio.create_task(self._handle_requests(request_iterator))
         try:
@@ -512,18 +548,23 @@ class _Session:
             print("[STT] Initializing RealtimeSTT engine...", flush=True)
             from RealtimeSTT import AudioToTextRecorder
 
-            self.recorder = AudioToTextRecorder(
+            zh = self.language_mode == "zh-TW"
+            stt_kwargs = dict(
                 use_microphone=False,
                 model=WHISPER_MODEL,
-                language="en",
+                language="zh" if zh else "en",
                 spinner=False,
                 enable_realtime_transcription=True,
                 on_realtime_transcription_update=self._on_realtime_update,
-                realtime_model_type="tiny",
+                realtime_model_type=REALTIME_WHISPER_MODEL_ZH if zh else "tiny",
                 realtime_processing_pause=0.05,
                 init_realtime_after_seconds=0.09,
                 no_log_file=True,
             )
+            if zh:
+                stt_kwargs["initial_prompt"] = WHISPER_ZH_PROMPT
+                stt_kwargs["initial_prompt_realtime"] = WHISPER_ZH_PROMPT
+            self.recorder = AudioToTextRecorder(**stt_kwargs)
             print("[STT] RealtimeSTT initialized successfully", flush=True)
             self.recorder.feed_audio(b"\x00" * 1024)
             print("[STT] RealtimeSTT warmed up", flush=True)
@@ -558,11 +599,14 @@ class _Session:
                     continue
                 if not text:
                     text = ""
+                zh = self.language_mode == "zh-TW"
+                if zh and text.strip():
+                    text = to_traditional(text)
                 is_append = bool(self.pending_prompt and not self.audio_sent)
                 if is_append:
                     if not text.strip():
                         continue
-                    text = self.pending_prompt + " " + text
+                    text = self.pending_prompt + ("" if zh else " ") + text
                     print(f"\n[STT] Appended → '{text}'", flush=True)
                 else:
                     if not text.strip():
@@ -860,11 +904,18 @@ class _Session:
             if self.interrupt_event.is_set():
                 return
 
+            zh = self.language_mode == "zh-TW"
+            text_zh = text if zh else None
+            text_en = await self._translate_user_text(text_zh) if zh else text
+            if self.interrupt_event.is_set():
+                return
+
             self.is_prompting = True
-            await self._prepare_user_message(text, is_append)
+            await self._prepare_user_message(text_en, is_append, content_zh=text_zh)
 
             response_dict = await self._call_llm(client)
-            response_text = response_dict["content"]
+            response_text = response_dict["content"]  # English (model-facing)
+            display_text = response_dict["content_display"]  # zh-TW in zh mode
             self.is_prompting = False
 
             if self.interrupt_event.is_set():
@@ -877,7 +928,8 @@ class _Session:
                     message_content=MessageContent(
                         id=response_dict["id"],
                         role=response_dict["role"],
-                        content=response_text,
+                        content=display_text,
+                        content_en=response_text,
                     ),
                     msg_type="call_new_message",
                 )
@@ -885,7 +937,7 @@ class _Session:
 
             await self.response_queue.put(
                 voice_pb2.ServerMessage(
-                    text_status=make_status("llm_response", text=response_text)
+                    text_status=make_status("llm_response", text=display_text, text_en=response_text)
                 )
             )
 
@@ -894,7 +946,7 @@ class _Session:
             self.detection_task = asyncio.create_task(self._run_fraud_detection())
 
             self.is_generating_tts = True
-            await self._stream_tts(client, response_text)
+            await self._stream_tts(client, display_text, zh=zh)
 
         except asyncio.CancelledError:
             print("[DEBUG] AI task cancelled", flush=True)
@@ -907,7 +959,18 @@ class _Session:
             if not self.interrupt_event.is_set():
                 self.pending_prompt = None
 
-    async def _prepare_user_message(self, text: str, is_append: bool):
+    async def _translate_user_text(self, text_zh: str) -> str:
+        """zh-TW transcript -> English for the LLM and the fraud model. Falls back to the Chinese text."""
+        context = [m["content"] for m in self.messages if m["role"] in ("user", "assistant")][-6:]
+        text_en = await self.translator.translate(text_zh, "zh-TW", "en", context=context)
+        if text_en is None:
+            print("[LANG] zh->en translation failed; sending Chinese to the LLM", flush=True)
+            return text_zh
+        return text_en
+
+    async def _prepare_user_message(self, text: str, is_append: bool, content_zh: str | None = None):
+        """Store the user turn. ``text`` is English; ``content_zh`` is the zh-TW twin (zh mode only)."""
+        display = content_zh or text
         if is_append:
             last_user_msg_idx = next(
                 (
@@ -977,7 +1040,8 @@ class _Session:
                             message_content=MessageContent(
                                 id=old_id,
                                 role="user",
-                                content=text,
+                                content=display,
+                                content_en=text,
                             ),
                             msg_type="call_update_message",
                         )
@@ -986,8 +1050,10 @@ class _Session:
                     async with self.db_pool.acquire() as conn:
                         if old_id:
                             await conn.execute(
-                                "UPDATE messages SET content = $1 WHERE id = $2",
+                                "UPDATE messages SET content = $1, content_zh = $2, source_lang = $3 WHERE id = $4",
                                 text,
+                                content_zh,
+                                "zh-TW" if content_zh else None,
                                 old_id,
                             )
                         if stale_ids:
@@ -996,7 +1062,9 @@ class _Session:
                                 stale_ids,
                             )
                 return
-        user_message_id = await self._save_message("user", text)
+        user_message_id = await self._save_message(
+            "user", text, content_zh=content_zh, source_lang="zh-TW" if content_zh else None
+        )
         self.messages.append({"id": user_message_id, "role": "user", "content": text})
         if self.user_uuid and self.conversation_id and user_message_id:
             asyncio.create_task(
@@ -1004,7 +1072,7 @@ class _Session:
                     user_id=uuid.UUID(self.user_uuid),
                     conversation_id=uuid.UUID(self.conversation_id),
                     message_content=MessageContent(
-                        id=user_message_id, role="user", content=text
+                        id=user_message_id, role="user", content=display, content_en=text
                     ),
                     msg_type="call_new_message",
                 )
@@ -1032,20 +1100,32 @@ class _Session:
         )
         response_text = llm_resp.choices[0].message.content
         print(f"[LLM] Response: {response_text}", flush=True)
-        assistant_message_id = await self._save_message("assistant", response_text)
+        zh = self.language_mode == "zh-TW"
+        content_zh = None
+        if zh:
+            content_zh = await self.translator.translate(response_text, "en", "zh-TW")
+            if content_zh is None:
+                print("[LANG] en->zh translation failed; returning English reply", flush=True)
+        assistant_message_id = await self._save_message(
+            "assistant",
+            response_text,
+            content_zh=content_zh,
+            source_lang="en" if zh else None,
+        )
         message_dict = {
             "id": assistant_message_id,
             "role": "assistant",
             "content": response_text,
+            "content_display": content_zh or response_text,
         }
         self.messages.append(message_dict)
         return message_dict
 
-    async def _stream_tts(self, client, response_text: str):
+    async def _stream_tts(self, client, response_text: str, zh: bool = False):
         print("[TTS] Generating audio...", flush=True)
         t0 = time.perf_counter()
 
-        if USE_SUPERTONIC_TTS:
+        if USE_SUPERTONIC_TTS and not zh:
             wav, _ = await asyncio.to_thread(
                 _tts.synthesize,
                 response_text,

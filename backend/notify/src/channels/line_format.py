@@ -33,7 +33,7 @@ def _tint(color: str, amount: float) -> str:
     return "#" + "".join(f"{round(c + (255 - c) * amount):02X}" for c in channels)
 
 
-def _score_row(score: int, level: str, accent: str) -> dict:
+def _score_row(score: int, level: str, accent: str, label: str = "") -> dict:
     return {
         "type": "box",
         "layout": "baseline",
@@ -43,7 +43,7 @@ def _score_row(score: int, level: str, accent: str) -> dict:
             {"type": "text", "text": "%", "size": "xl", "weight": "bold",
              "color": accent, "flex": 0},
             {"type": "filler"},
-            {"type": "text", "text": level.capitalize(), "size": "sm", "weight": "bold",
+            {"type": "text", "text": label or level.capitalize(), "size": "sm", "weight": "bold",
              "color": accent, "flex": 0},
         ],
     }
@@ -82,7 +82,7 @@ def flex_message(notification: Notification) -> dict:
         },
     ]
     if notification.score is not None:
-        contents.append(_score_row(notification.score, notification.level, accent))
+        contents.append(_score_row(notification.score, notification.level, accent, notification.level_label))
         contents.append(_score_bar(notification.score, accent))
     headline = [{"type": "text", "text": notification.headline, "size": "md",
                  "weight": "bold", "color": _tint(accent, 0.75), "wrap": True}]
@@ -97,7 +97,8 @@ def flex_message(notification: Notification) -> dict:
         "margin": "sm",
         "contents": [
             {"type": "text", "text": "SafeCall", "size": "xxs", "color": faint, "flex": 1},
-            {"type": "text", "text": notification.time.strftime("%b %d, %Y"), "size": "xxs",
+            {"type": "text", "text": notification.time.strftime(
+                "%Y/%m/%d" if notification.language == "zh-TW" else "%b %d, %Y"), "size": "xxs",
              "color": faint, "flex": 0},
         ],
     })

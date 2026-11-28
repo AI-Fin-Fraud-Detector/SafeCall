@@ -11,6 +11,7 @@ dependencies = [
     "grpcio-tools>=1.80.0",
     "httpx>=0.28.1",
     "numpy>=2.4.4",
+    "opencc-python-reimplemented>=0.1.7",
     "openai>=2.15.0",
     "python-dotenv>=1.2.2",
     "python-multipart>=0.0.21",
