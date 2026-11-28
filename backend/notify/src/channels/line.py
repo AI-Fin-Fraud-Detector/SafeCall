@@ -146,7 +146,7 @@ async def login_callback(
     done_raw = await database.redis_client.get(f"notify:line:done:{state}")
     if done_raw is not None:
         done = json.loads(done_raw)
-        return await _binding_success_page(done["line_user_id"], done["name"])
+        return await _binding_success_page(done["line_user_id"], done["name"], done.get("lang", "en"))
 
     # GETDEL: read the user UUID and invalidate the state in one step.
     user_uuid_raw = await database.redis_client.getdel(f"notify:line:oauth:{state}")
@@ -195,18 +195,41 @@ async def login_callback(
     print(f"[LINE] Bound user_uuid={user_uuid} line_user_id={line_user_id}", flush=True)
 
     name = line_user.get("name") or "LINE User"
+    user = await database.get_user(user_uuid)
+    lang = (user or {}).get("language_mode") or "en"
     await database.redis_client.setex(
         f"notify:line:done:{state}",
         OAUTH_STATE_TTL_SECONDS,
-        json.dumps({"line_user_id": line_user_id, "name": name}),
+        json.dumps({"line_user_id": line_user_id, "name": name, "lang": lang}),
     )
-    return await _binding_success_page(line_user_id, name)
+    return await _binding_success_page(line_user_id, name, lang)
 
 
-async def _binding_success_page(line_user_id: str, name: str) -> HTMLResponse:
+_PAGE_TEXT = {
+    "en": {
+        "title": "LINE Binding Successful",
+        "linked": "Your LINE account has been linked to your SafeCall account.",
+        "close": "You can now close this page and return to SafeCall.",
+        "add_friend": "Add the SafeCall official account as a friend to receive scam alerts on LINE.",
+        "add_button": "Add SafeCall on LINE",
+        "failed": "LINE Binding Failed",
+    },
+    "zh-TW": {
+        "title": "LINE 綁定成功",
+        "linked": "您的 LINE 帳號已連結到 SafeCall 帳號。",
+        "close": "您現在可以關閉此頁面，返回 SafeCall。",
+        "add_friend": "請加入 SafeCall 官方帳號為好友，才能在 LINE 收到詐騙警示。",
+        "add_button": "在 LINE 加入 SafeCall",
+        "failed": "LINE 綁定失敗",
+    },
+}
+
+
+async def _binding_success_page(line_user_id: str, name: str, lang: str = "en") -> HTMLResponse:
     """Success page. LINE silently drops pushes to non-friends, so a user who has
     not added the official account also gets an add-friend button and is sent to
     the add-friend screen automatically."""
+    t = _PAGE_TEXT.get(lang, _PAGE_TEXT["en"])
     add_friend_url = None if await is_friend(line_user_id) else await get_add_friend_url()
     auto_redirect = ""
     add_friend_section = ""
@@ -214,29 +237,28 @@ async def _binding_success_page(line_user_id: str, name: str) -> HTMLResponse:
         safe_url = html.escape(add_friend_url)
         auto_redirect = f'<meta http-equiv="refresh" content="0;url={safe_url}">'
         add_friend_section = f"""
-    <p style="color:#c0392b;">Add the SafeCall official account as a friend to receive
-       scam alerts on LINE.</p>
+    <p style="color:#c0392b;">{t["add_friend"]}</p>
     <p><a href="{safe_url}"
           style="display:inline-block;padding:12px 24px;background:#06C755;
-                 color:white;border-radius:8px;text-decoration:none;">Add SafeCall on LINE</a></p>"""
+                 color:white;border-radius:8px;text-decoration:none;">{t["add_button"]}</a></p>"""
 
     return HTMLResponse(
         f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="{'zh-TW' if lang == 'zh-TW' else 'en'}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   {auto_redirect}
-  <title>LINE Binding Successful</title>
+  <title>{t["title"]}</title>
 </head>
 <body style="font-family: Arial, sans-serif; background: #fff8df; padding: 30px;">
   <div style="max-width: 480px; margin: 60px auto; background: white;
               padding: 28px; border-radius: 16px; text-align: center;">
     <div style="font-size: 48px; color: #06C755;">&#10003;</div>
-    <h2>LINE Binding Successful</h2>
+    <h2>{t["title"]}</h2>
     <p>{html.escape(name)}</p>
-    <p style="color:#777;">Your LINE account has been linked to your SafeCall account.</p>{add_friend_section}
-    <p style="color:#999;font-size:14px;">You can now close this page and return to SafeCall.</p>
+    <p style="color:#777;">{t["linked"]}</p>{add_friend_section}
+    <p style="color:#999;font-size:14px;">{t["close"]}</p>
   </div>
 </body>
 </html>"""
