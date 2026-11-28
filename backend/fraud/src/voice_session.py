@@ -39,7 +39,7 @@ WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small")
 USE_SUPERTONIC_TTS = os.getenv("USE_SUPERTONIC_TTS", "").lower() in ("1", "true", "yes")
 SUPERTONIC_VOICE = os.getenv("SUPERTONIC_VOICE", "M3")
 # zh-TW language mode: Whisper language is "zh" with a Traditional-Chinese hint.
-WHISPER_ZH_PROMPT = os.getenv("WHISPER_ZH_PROMPT", "以下是繁體中文的電話通話內容。")
+WHISPER_ZH_PROMPT = "以下是繁體中文的電話通話內容。"  # fixed hint for zh-TW STT
 REALTIME_WHISPER_MODEL_ZH = os.getenv("REALTIME_WHISPER_MODEL_ZH", "base")
 # Reads TRANSLATOR_PROVIDER / TRANSLATION_MODEL / TRANSLATEGEMMA_* from the environment.
 translator = Translator()

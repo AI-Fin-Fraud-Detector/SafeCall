@@ -133,7 +133,6 @@ services:
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       NOTIFY_SERVICE_URL: ${NOTIFY_SERVICE_URL:-http://notify:8000}
       # zh-TW language mode (see .env.example)
-      WHISPER_ZH_PROMPT: ${WHISPER_ZH_PROMPT:-以下是繁體中文的電話通話內容。}
       REALTIME_WHISPER_MODEL_ZH: ${REALTIME_WHISPER_MODEL_ZH:-base}
       TRANSLATOR_PROVIDER: ${TRANSLATOR_PROVIDER:-openai}
       TRANSLATION_MODEL: ${TRANSLATION_MODEL:-gpt-4o-mini}
