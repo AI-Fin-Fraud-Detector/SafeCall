@@ -106,21 +106,45 @@ async def create_conversation(user_uuid: str) -> str:  # Removed system_prompt p
         return str(conversation_id)
 
 
-async def add_message(conversation_id: str, role: str, content: str) -> str:
-    """Adds a message to an existing conversation."""
+async def get_user_language_mode(user_uuid: str) -> str:
+    """Returns the user's language mode: 'en' or 'zh-TW' (defaults to 'en')."""
+    if pool is None:
+        raise Exception("Database connection pool is not initialized.")
+    async with pool.acquire() as conn:
+        mode = await conn.fetchval(
+            "SELECT language_mode FROM users WHERE uuid = $1;",
+            uuid.UUID(user_uuid),
+        )
+    return mode or "en"
+
+
+async def add_message(
+    conversation_id: str,
+    role: str,
+    content: str,
+    content_zh: str | None = None,
+    source_lang: str | None = None,
+) -> str:
+    """Adds a message to an existing conversation.
+
+    ``content`` is always the English (model-facing) text. ``content_zh`` holds the
+    Traditional Chinese rendering when the user is in zh-TW mode.
+    """
     if pool is None:
         raise Exception("Database connection pool is not initialized.")
     async with pool.acquire() as conn:
         message_id = uuid.uuid4()
         await conn.execute(
             """
-            INSERT INTO messages (id, conversation_id, role, content)
-            VALUES ($1, $2, $3, $4);
+            INSERT INTO messages (id, conversation_id, role, content, content_zh, source_lang)
+            VALUES ($1, $2, $3, $4, $5, $6);
             """,
             message_id,
             uuid.UUID(conversation_id),
             role,
             content,
+            content_zh,
+            source_lang,
         )
         # Update conversation's updated_at timestamp
         await conn.execute(

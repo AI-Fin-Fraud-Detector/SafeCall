@@ -86,6 +86,14 @@ services:
       CHAT_LLM_URL: ${CHAT_LLM_URL}
       # Sentiment API base URL. Empty disables sentiment classification.
       SENTIMENT_API_URL: ${SENTIMENT_API_URL:-}
+      # Language mode translation (see .env.example).
+      TRANSLATOR_PROVIDER: ${TRANSLATOR_PROVIDER:-openai}
+      TRANSLATION_MODEL: ${TRANSLATION_MODEL:-gpt-4o-mini}
+      TRANSLATEGEMMA_URL: ${TRANSLATEGEMMA_URL:-}
+      TRANSLATEGEMMA_MODEL: ${TRANSLATEGEMMA_MODEL:-translategemma:4b}
+      TRANSLATEGEMMA_API_KEY: ${TRANSLATEGEMMA_API_KEY:-}
+      TRANSLATEGEMMA_TIMEOUT: ${TRANSLATEGEMMA_TIMEOUT:-60}
+      TRANSLATOR_FALLBACK: ${TRANSLATOR_FALLBACK:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()"]
       interval: 5s
