@@ -49,7 +49,7 @@ class TranslatorConfig:
     @classmethod
     def from_env(cls) -> "TranslatorConfig":
         return cls(
-            provider=os.getenv("TRANSLATOR_PROVIDER", "openai").lower(),
+            provider=os.getenv("TRANSLATOR_PROVIDER", "translategemma").lower(),
             model=os.getenv("TRANSLATION_MODEL", "gpt-4o-mini"),
             # Access point on the LLM host (OpenAI-compatible, LiteLLM proxy).
             translategemma_url=os.getenv("TRANSLATEGEMMA_URL") or None,
