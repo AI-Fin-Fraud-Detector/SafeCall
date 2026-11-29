@@ -815,14 +815,29 @@ async def get_single_message(
             status_code=400, detail="Invalid conversation_id or message_id"
         )
 
+    try:
+        user_uuid = uuid.UUID(x_user_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid X-User-Id header")
+
     if not database.pool:
         raise HTTPException(status_code=503, detail="Database unavailable")
 
     async with database.pool.acquire() as conn:
+        # Only the owner of the phone conversation can read its messages.
         row = await conn.fetchrow(
-            "SELECT id, role, content, content_zh, source_lang, metadata, created_at, edited_at FROM messages WHERE id = $1 AND conversation_id = $2",
+            """
+            SELECT m.id, m.role, m.content, m.content_zh, m.source_lang, m.metadata, m.created_at, m.edited_at
+            FROM messages m
+            JOIN conversations c ON c.id = m.conversation_id
+            WHERE m.id = $1
+              AND m.conversation_id = $2
+              AND c.user_uuid = $3
+              AND c.type = 'phone'
+            """,
             msg_uuid,
             conv_uuid,
+            user_uuid,
         )
         if not row:
             raise HTTPException(status_code=404, detail="Message not found")
