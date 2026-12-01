@@ -46,7 +46,7 @@ LLM 回覆（英文）→ content
 
 - **Ollama**（GPU）：`~/Projects/llm-host/docker-compose.yml`，綁在 `127.0.0.1:11434`，模型 `translategemma:4b`（`docker exec llm-host-ollama-1 ollama pull translategemma:4b`）。
 - **LiteLLM proxy**：`~/Projects/llm-host/litellm-config.yaml`，綁在 `127.0.0.1:4000`，對外是 OpenAI 相容 API。
-- **對外網址**：`https://llm-rog.dddanielliu.com/v1/*`（Cloudflare tunnel → `http://localhost:4000`，需要 Bearer key）。
+- **對外網址**：`https://example.com/v1/*`（Cloudflare tunnel → `http://localhost:4000`，需要 Bearer key）。
 - **key**：LiteLLM 的 master key，只放在各服務的 `.env` 的 `TRANSLATEGEMMA_API_KEY`，不要 commit。
 
 `litellm-config.yaml` 的 model 設定：
