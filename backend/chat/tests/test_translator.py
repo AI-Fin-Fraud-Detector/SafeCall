@@ -137,7 +137,7 @@ import os
 
 @pytest.mark.skipif(not os.getenv("TRANSLATEGEMMA_API_KEY"), reason="live endpoint test needs TRANSLATEGEMMA_API_KEY")
 def test_live_translategemma_endpoint():
-    url = os.getenv("TRANSLATEGEMMA_URL", "https://aupamdllm.dddanielliu.com/v1")
+    url = os.getenv("TRANSLATEGEMMA_URL", "https://llm-rog.dddanielliu.com/v1")
     t = Translator(cfg(
         provider="translategemma",
         translategemma_url=url,

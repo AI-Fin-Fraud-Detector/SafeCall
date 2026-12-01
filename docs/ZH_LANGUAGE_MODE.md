@@ -42,13 +42,19 @@ LLM 回覆（英文）→ content
 
 ## LLM host 設定（TranslateGemma）
 
-LLM host 以 Docker 部署，透過 Cloudflare access point 對外提供 OpenAI 相容 API：
+翻譯模型跑在 rogcf（Ubuntu，RTX 5090 Laptop 24 GB），以 Docker 部署，架構和 aupcf 的 LLM host 相同：
 
-- Access point：`https://aupamdllm.dddanielliu.com/v1/*`（LiteLLM proxy，需要 Bearer key）
-- Ollama 模型：`translategemma:4b`（`ollama pull translategemma:4b`）
-- LiteLLM 設定：`~/Others/LLM-host/litellm-config.yaml` 的 `model_list` 需包含：
+- **Ollama**（GPU）：`~/Projects/llm-host/docker-compose.yml`，綁在 `127.0.0.1:11434`，模型 `translategemma:4b`（`docker exec llm-host-ollama-1 ollama pull translategemma:4b`）。
+- **LiteLLM proxy**：`~/Projects/llm-host/litellm-config.yaml`，綁在 `127.0.0.1:4000`，對外是 OpenAI 相容 API。
+- **對外網址**：`https://llm-rog.dddanielliu.com/v1/*`（Cloudflare tunnel → `http://localhost:4000`，需要 Bearer key）。
+- **key**：LiteLLM 的 master key，只放在各服務的 `.env` 的 `TRANSLATEGEMMA_API_KEY`，不要 commit。
+
+`litellm-config.yaml` 的 model 設定：
 
 ```yaml
+general_settings:
+  master_key: "<不要 commit>"
+model_list:
   - model_name: translategemma:4b
     litellm_params:
       model: translategemma:4b
@@ -57,11 +63,9 @@ LLM host 以 Docker 部署，透過 Cloudflare access point 對外提供 OpenAI 
       api_key: "not-needed"
 ```
 
-修改後重啟 litellm 容器：`docker compose restart litellm`。
+修改後重啟 litellm：`docker compose restart litellm`。
 
-注意：Ollama 設定 `OLLAMA_MAX_LOADED_MODELS=1`，翻譯模型載入時會卸載其他模型，會影響同主機的其他模型使用。
-
-API key 使用 LiteLLM master key（或之後發的 virtual key），放在各服務的 `.env` 的 `TRANSLATEGEMMA_API_KEY`，不要 commit。
+注意：模型載入後 GPU 約剩 2.7 GB，rogcf 上還有 vLLM（scam-call-llm）和其他服務共用同一張 GPU。OLLAMA 設 `OLLAMA_MAX_LOADED_MODELS=1` 與 `OLLAMA_CONTEXT_LENGTH=4096` 來控制占用。
 
 ## 相關 API
 
