@@ -35,7 +35,7 @@ DTYPE = np.int16
 CHUNK_SIZE = 512
 VAD_THRESHOLD = 0.85
 FADE_SAMPLES = int(SAMPLE_RATE * 0.05)  # 50 ms fade-out
-MUTE_MIC_WHILE_PLAYBACK = False
+MUTE_MIC_WHILE_PLAYBACK = os.getenv("MUTE_MIC_WHILE_PLAYBACK", "False").strip().lower() == "true"
 SERVER_ADDRESS = os.getenv("SERVER_ADDRESS", "localhost:60015")
 EDGE_TOKEN = os.getenv("EDGE_TOKEN", "")
 # Comma-separated STUN/anonymous ICE servers for the WebRTC handoff (public STUN by default).
