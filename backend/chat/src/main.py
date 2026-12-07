@@ -14,7 +14,11 @@ from .db_manager import database, get_user_latest_conversation
 # Import specific functions needed.
 from .dialogue.conversation_manager import handle_chat_message  # New import
 from .llm_pipeline import LLMPipeline  # SYSTEM_PROMPT no longer directly imported here
-from .sentiment import classify_sentiment
+from .sentiment import (
+    DEFAULT_SENTIMENT_VERSION,
+    SUPPORTED_SENTIMENT_VERSIONS,
+    classify_sentiment,
+)
 from .tts_service import TTSService
 
 
@@ -105,8 +109,12 @@ async def chat_message(
     x_email: str | None = Header(None, alias="X-Email"),
     x_installation_id: str | None = Header("", alias="X-Installation-Id"),
     text_only: str = Query(None),
+    sentiment_ver: str = Query(DEFAULT_SENTIMENT_VERSION),
 ):
     """Generate and persist a chat reply, returning JSON or MP3 audio.
+
+    ``sentiment_ver`` selects the sentiment-api version used for classification:
+    ``v1`` (default, 3-class sentiment) or ``v2`` (7-class emotion).
 
     Reuse the user's latest chat conversation unless
     ``message.initiate_conversation`` is true; create one if none is selected.
@@ -122,7 +130,8 @@ async def chat_message(
 
     Raises:
         HTTPException: With status 400 if ``X-User-Id`` or
-            ``X-Installation-Id`` is missing or empty.
+            ``X-Installation-Id`` is missing or empty, or if ``sentiment_ver``
+            is not one of ``SUPPORTED_SENTIMENT_VERSIONS``.
         ValueError: If the user ID cannot be parsed as a UUID during
             database access.
     """
@@ -139,6 +148,11 @@ async def chat_message(
         raise HTTPException(
             status_code=400,
             detail="X-Installation-Id header is required.",
+        )
+    if sentiment_ver not in SUPPORTED_SENTIMENT_VERSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"sentiment_ver must be one of {list(SUPPORTED_SENTIMENT_VERSIONS)}.",
         )
 
     # NOTE: Assumes handle_chat_message is updated to return a dictionary
@@ -160,7 +174,9 @@ async def chat_message(
     conversation_id = response_data["conversation_id"]
     assistant_message_id = response_data["message_id"]
 
-    sentiment_task =asyncio.create_task(classify_sentiment(assistant_response))
+    sentiment_task = asyncio.create_task(
+        classify_sentiment(assistant_response, version=sentiment_ver)
+    )
 
     if text_only == "true":
         sentiment = await sentiment_task
