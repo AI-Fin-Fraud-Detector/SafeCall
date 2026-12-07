@@ -361,6 +361,45 @@ async def read_users_me(current_user: UserInDB = Depends(get_current_user)):
     return current_user
 
 
+LANGUAGE_MODES = ("en", "zh-TW")
+
+
+class LanguageModeBody(BaseModel):
+    language_mode: str
+
+
+@app.get("/api/auth/language")
+async def get_language_mode(
+    current_user: UserInDB = Depends(get_current_user),
+    conn: asyncpg.Connection = Depends(get_db_connection),
+):
+    """Return the user's language mode: 'en' or 'zh-TW'."""
+    mode = await conn.fetchval(
+        "SELECT language_mode FROM users WHERE uuid = $1", current_user.uuid
+    )
+    return {"language_mode": mode or "en"}
+
+
+@app.put("/api/auth/language")
+async def set_language_mode(
+    body: LanguageModeBody,
+    current_user: UserInDB = Depends(get_current_user),
+    conn: asyncpg.Connection = Depends(get_db_connection),
+):
+    """Set the user's language mode. zh-TW routes voice and chat through the Chinese pipeline."""
+    if body.language_mode not in LANGUAGE_MODES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"language_mode must be one of {list(LANGUAGE_MODES)}",
+        )
+    await conn.execute(
+        "UPDATE users SET language_mode = $1, updated_at = NOW() WHERE uuid = $2",
+        body.language_mode,
+        current_user.uuid,
+    )
+    return {"language_mode": body.language_mode}
+
+
 # --- Device pairing (QR login) endpoints ---
 #
 # Session state lives in Redis (no DB table needed):

@@ -308,8 +308,8 @@ async def incoming_call(
         await send_push(
             target_user_id=x_user_id,
             payload=NotificationPayload(
-                title="Incoming Call",
-                body=f"Call from {caller_phone_number}",
+                title=await _incoming_call_title(x_user_id, "incoming_call_title"),
+                body=await _incoming_call_title(x_user_id, "incoming_call_body", caller_phone_number),
                 data={
                     "type": "incoming_call",
                     "detail": {
@@ -354,8 +354,8 @@ async def incoming_call(
         await send_push(
             target_user_id=x_user_id,
             payload=NotificationPayload(
-                title="Incoming Call",
-                body=f"Call from {caller_phone_number}",
+                title=await _incoming_call_title(x_user_id, "incoming_call_title"),
+                body=await _incoming_call_title(x_user_id, "incoming_call_body", caller_phone_number),
                 data={
                     "type": "incoming_call",
                     "detail": {
@@ -678,6 +678,42 @@ async def get_conversation_info(
         }
 
 
+_PUSH_TEXT = {
+    "en": {"incoming_call_title": "Incoming Call", "incoming_call_body": "Call from {phone}"},
+    "zh-TW": {"incoming_call_title": "來電", "incoming_call_body": "來電號碼：{phone}"},
+}
+
+
+async def _incoming_call_title(user_uuid: str, key: str, phone: str = "") -> str:
+    mode = "en"
+    if database.pool:
+        try:
+            async with database.pool.acquire() as conn:
+                mode = await _user_language_mode(conn, user_uuid)
+        except Exception:
+            mode = "en"
+    return _PUSH_TEXT.get(mode, _PUSH_TEXT["en"])[key].format(phone=phone)
+
+
+async def _user_language_mode(conn, user_uuid: str) -> str:
+    """users.language_mode; 'en' when unset or the column is not migrated yet."""
+    try:
+        mode = await conn.fetchval("SELECT language_mode FROM users WHERE uuid = $1", uuid.UUID(user_uuid))
+    except Exception:
+        return "en"
+    return mode or "en"
+
+
+def _message_view(row, mode: str) -> dict:
+    """Display content for the user's language mode; content_en is always the English model-side text."""
+    display = row["content_zh"] if mode == "zh-TW" and row["content_zh"] else row["content"]
+    return {
+        "content": display,
+        "content_en": row["content"],
+        "source_lang": row["source_lang"],
+    }
+
+
 @app.get("/api/fraud/conversations/{conversation_id}/messages")
 async def get_messages(
     conversation_id: str,
@@ -714,7 +750,7 @@ async def get_messages(
                 raise HTTPException(status_code=400, detail="Invalid before cursor")
             rows = await conn.fetch(
                 """
-                SELECT id, role, content, metadata, created_at, edited_at
+                SELECT id, role, content, content_zh, source_lang, metadata, created_at, edited_at
                 FROM messages
                 WHERE conversation_id = $1
                   AND role != 'system'
@@ -729,7 +765,7 @@ async def get_messages(
         else:
             rows = await conn.fetch(
                 """
-                SELECT id, role, content, metadata, created_at, edited_at
+                SELECT id, role, content, content_zh, source_lang, metadata, created_at, edited_at
                 FROM messages
                 WHERE conversation_id = $1
                   AND role != 'system'
@@ -740,11 +776,16 @@ async def get_messages(
                 limit,
             )
 
+    mode = "en"
+    if database.pool:
+        async with database.pool.acquire() as conn:
+            mode = await _user_language_mode(conn, x_user_id)
+
     messages = [
         {
             "id": str(r["id"]),
             "role": r["role"],
-            "content": r["content"],
+            **_message_view(r, mode),
             "metadata": r["metadata"],
             "created_at": r["created_at"].isoformat(),
             "edited_at": r["edited_at"].isoformat() if r["edited_at"] else None,
@@ -774,22 +815,38 @@ async def get_single_message(
             status_code=400, detail="Invalid conversation_id or message_id"
         )
 
+    try:
+        user_uuid = uuid.UUID(x_user_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid X-User-Id header")
+
     if not database.pool:
         raise HTTPException(status_code=503, detail="Database unavailable")
 
     async with database.pool.acquire() as conn:
+        # Only the owner of the phone conversation can read its messages.
         row = await conn.fetchrow(
-            "SELECT id, role, content, metadata, created_at, edited_at FROM messages WHERE id = $1 AND conversation_id = $2",
+            """
+            SELECT m.id, m.role, m.content, m.content_zh, m.source_lang, m.metadata, m.created_at, m.edited_at
+            FROM messages m
+            JOIN conversations c ON c.id = m.conversation_id
+            WHERE m.id = $1
+              AND m.conversation_id = $2
+              AND c.user_uuid = $3
+              AND c.type = 'phone'
+            """,
             msg_uuid,
             conv_uuid,
+            user_uuid,
         )
         if not row:
             raise HTTPException(status_code=404, detail="Message not found")
+        mode = await _user_language_mode(conn, x_user_id)
 
     return {
         "id": str(row["id"]),
         "role": row["role"],
-        "content": row["content"],
+        **_message_view(row, mode),
         "metadata": row["metadata"],
         "created_at": row["created_at"].isoformat(),
         "edited_at": row["edited_at"].isoformat() if row["edited_at"] else None,

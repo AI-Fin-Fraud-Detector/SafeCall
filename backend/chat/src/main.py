@@ -10,9 +10,11 @@ from pydantic import BaseModel
 
 # Import the database module itself to access its global variables correctly.
 from .db_manager import database, get_user_latest_conversation
+from .db_manager.database import get_user_language_mode
 
 # Import specific functions needed.
 from .dialogue.conversation_manager import handle_chat_message  # New import
+from .translation import Translator
 from .llm_pipeline import LLMPipeline  # SYSTEM_PROMPT no longer directly imported here
 from .sentiment import classify_sentiment
 from .tts_service import TTSService
@@ -26,6 +28,8 @@ class UserMessage(BaseModel):
 llm: LLMPipeline | None = None
 tts_service: TTSService | None = None
 generate_lock = asyncio.Lock()
+# Translator reads TRANSLATOR_PROVIDER / TRANSLATION_MODEL / TRANSLATEGEMMA_* from the environment.
+translator = Translator()
 
 
 @asynccontextmanager
@@ -159,25 +163,33 @@ async def chat_message(
         else None
     )
 
+    language_mode = await get_user_language_mode(x_user_id)
+
     response_data = await handle_chat_message(
         user_id=x_user_id,
         prompt=message.prompt,
         llm_pipeline=llm,
         generate_lock=generate_lock,
         conversation=conversation,
+        language_mode=language_mode,
+        translator=translator,
     )
-    assistant_response = response_data["response"]
+    assistant_response = response_data["response"]  # user-facing (Chinese in zh-TW mode)
+    assistant_response_en = response_data["response_en"]
     conversation_id = response_data["conversation_id"]
     assistant_message_id = response_data["message_id"]
 
+    # Sentiment is computed on the English reply (the classifier is English-side).
     sentiment_task = asyncio.create_task(
-        _classify_and_log_sentiment(assistant_response, assistant_message_id)
+        _classify_and_log_sentiment(assistant_response_en, assistant_message_id)
     )
 
     if text_only == "true":
         sentiment = await sentiment_task
         return {
             "message": assistant_response,
+            "message_en": assistant_response_en,
+            "language_mode": response_data["language_mode"],
             "message_id": assistant_message_id,
             "conversation_id": conversation_id,
             "recipient_user_id": x_user_id,
@@ -193,6 +205,8 @@ async def chat_message(
         # Create response with audio file and text in headers
         headers = {
             "X-Response-Text": urllib.parse.quote(assistant_response),
+            "X-Response-Text-En": urllib.parse.quote(assistant_response_en),
+            "X-Language-Mode": response_data["language_mode"],
             "X-Message-Id": assistant_message_id,
             "X-Conversation-Id": conversation_id,
             "X-Recipient-User-Id": x_user_id,
@@ -227,6 +241,8 @@ async def chat_message(
         # Fallback to JSON response if TTS fails
         return {
             "message": assistant_response,
+            "message_en": assistant_response_en,
+            "language_mode": response_data["language_mode"],
             "message_id": assistant_message_id,
             "conversation_id": conversation_id,
             "recipient_user_id": x_user_id,

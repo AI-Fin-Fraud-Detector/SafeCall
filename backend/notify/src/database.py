@@ -34,7 +34,7 @@ async def get_user(user_uuid: str) -> dict | None:
     """Return the user's display name and every per-channel contact id."""
     assert pool is not None
     row = await pool.fetchrow(
-        "SELECT name, line_id FROM users WHERE uuid = $1",
+        "SELECT name, line_id, COALESCE(language_mode, 'en') AS language_mode FROM users WHERE uuid = $1",
         user_uuid,
     )
     return dict(row) if row else None
